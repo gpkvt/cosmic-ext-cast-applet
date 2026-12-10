@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep playback running through partial Cast status updates and use explicit receiver errors to end a stream.
+
 - Keep the stream available when the receiver reports that it is still loading.
 
 - Bundle the Cast icon and use the installed binary path in the panel launcher.
