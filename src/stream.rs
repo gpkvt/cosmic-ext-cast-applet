@@ -27,7 +27,7 @@ use tokio::{net::TcpListener, process::Command, sync::watch};
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 
 const MEDIA_PORT: u16 = 17890;
-const STARTUP_SEGMENTS: usize = 5;
+const STARTUP_SEGMENTS: usize = 4;
 
 pub enum Event {
     Connecting,
@@ -287,8 +287,8 @@ const HLS_PIPELINE: &[&str] = &[
     "hlssink2",
     "name=hls",
     "target-duration=1",
-    "playlist-length=9",
-    "max-files=18",
+    "playlist-length=6",
+    "max-files=12",
     "playlist-location=live.m3u8",
     "location=segment%06d.ts",
     // The compatibility track is generated silence. No audio device is opened.

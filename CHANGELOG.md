@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Start live playback after four one-second segments and keep six seconds in the playlist to reduce delay.
+
 - Expose the Google Cast backend as a Rust library for in-process discovery and screen sharing. The existing D-Bus service and CLI use the shared session controller.
 
 - Reduce startup buffering with a lower video bitrate, five completed segments at launch, and a longer retained playlist.
