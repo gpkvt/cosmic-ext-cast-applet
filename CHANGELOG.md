@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep the stream available when the receiver reports that it is still loading.
+
 - Bundle the Cast icon and use the installed binary path in the panel launcher.
 - Restart the running Cast applet and service after an update.
 

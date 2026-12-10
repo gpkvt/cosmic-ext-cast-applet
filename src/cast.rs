@@ -270,28 +270,16 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Cast<S> {
                 .then(|| reply["status"].get(0))
                 .flatten()
         });
-        self.media_id = state.and_then(|state| state["mediaSessionId"].as_u64());
-        if reply["type"] != "MEDIA_STATUS"
-            || self.media_id.is_none()
-            || state.is_some_and(|state| state["playerState"] == "IDLE")
-        {
-            let reason = state
-                .and_then(|status| status["idleReason"].as_str())
-                .filter(|reason| {
-                    matches!(*reason, "ERROR" | "CANCELLED" | "INTERRUPTED" | "FINISHED")
-                });
-            let code = reply["detailedErrorCode"].as_u64();
-            let message = "The receiver rejected the live video stream.";
-            return Err(match (reason, code) {
-                (_, Some(code)) => format!("{message} Cast error code {code}."),
-                (Some(reason), _) => format!("{message} Receiver status: {reason}."),
-                _ => message.into(),
-            });
+        if reply["type"] != "MEDIA_STATUS" || !state.is_some_and(media_is_active) {
+            return Err(load_failure(&reply, state));
         }
+        // While loading, a receiver may report the new media ID in the
+        // extended status or assign it only when buffering begins.
+        self.media_id = state.and_then(media_session_id);
         Ok(())
     }
 
-    pub async fn monitor(&mut self) -> Result<(), String> {
+    pub async fn monitor(&mut self, url: &str) -> Result<(), String> {
         let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
         let mut last_seen = tokio::time::Instant::now();
         loop {
@@ -308,14 +296,27 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Cast<S> {
                         self.media_id = None;
                         return Err("The receiver closed the media application.".into());
                     }
-                    if namespace == MEDIA && value["type"] == "MEDIA_STATUS"
-                        && value["status"].as_array().is_some_and(|items| {
-                            !items.iter().any(|item| item["mediaSessionId"].as_u64() == self.media_id
-                                && item["playerState"] != "IDLE")
-                        })
+                    if namespace == MEDIA && value["requestId"].as_u64() == Some(2)
+                        && matches!(value["type"].as_str(), Some("LOAD_FAILED" | "LOAD_CANCELLED" | "INVALID_REQUEST" | "INVALID_PLAYER_STATE" | "ERROR"))
                     {
-                        self.media_id = None;
-                        return Err("Playback ended on the receiver.".into());
+                        return Err(load_failure(&value, None));
+                    }
+                    if namespace == MEDIA && value["type"] == "MEDIA_STATUS"
+                        && let Some(items) = value["status"].as_array()
+                    {
+                        let current = media_for_url(&value, url).or_else(|| {
+                            self.media_id.and_then(|id| items.iter().find(|item| media_session_id(item) == Some(id)))
+                        });
+                        if let Some(current) = current {
+                            if !media_is_active(current) {
+                                self.media_id = None;
+                                return Err(load_failure(&value, Some(current)));
+                            }
+                            self.media_id = media_session_id(current).or(self.media_id);
+                        } else if items.is_empty() && self.media_id.is_some() {
+                            self.media_id = None;
+                            return Err("Playback ended on the receiver.".into());
+                        }
                     }
                 }
                 _ = heartbeat.tick() => {
@@ -344,11 +345,58 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Cast<S> {
     }
 }
 
+// The Cast SDK reports IDLE with extendedStatus.playerState = LOADING
+// while the receiver initially fetches a new item.
+fn media_is_loading(state: &Value) -> bool {
+    state["extendedStatus"]["playerState"] == "LOADING"
+}
+
+fn media_is_active(state: &Value) -> bool {
+    media_is_loading(state)
+        || matches!(
+            state["playerState"].as_str(),
+            Some("BUFFERING" | "PLAYING" | "PAUSED")
+        )
+}
+
+fn media_session_id(state: &Value) -> Option<u64> {
+    if media_is_loading(state) {
+        return state["extendedStatus"]["mediaSessionId"].as_u64();
+    }
+    state["mediaSessionId"].as_u64()
+}
+
 fn media_for_url<'a>(reply: &'a Value, url: &str) -> Option<&'a Value> {
-    reply["status"]
-        .as_array()?
-        .iter()
-        .find(|item| item["media"]["contentId"] == url || item["media"]["contentUrl"] == url)
+    reply["status"].as_array()?.iter().find(|item| {
+        let media = if media_is_loading(item) {
+            &item["extendedStatus"]["media"]
+        } else {
+            &item["media"]
+        };
+        media["contentId"] == url || media["contentUrl"] == url
+    })
+}
+
+fn load_failure(reply: &Value, state: Option<&Value>) -> String {
+    let details = state
+        .and_then(|status| status["idleReason"].as_str())
+        .or_else(|| reply["reason"].as_str())
+        .or_else(|| reply["type"].as_str())
+        .filter(|value| {
+            !value.is_empty()
+                && value.len() <= 48
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_uppercase() || byte == b'_')
+        });
+    let mut message = "The receiver rejected the live video stream.".to_owned();
+    if let Some(details) = details {
+        message.push_str(&format!(" Receiver status: {details}."));
+    }
+    if let Some(code) = reply["detailedErrorCode"].as_u64() {
+        message.push_str(&format!(" Cast error code {code}."));
+    }
+    message
 }
 
 fn unsolicited(reply: &Value) -> bool {
@@ -368,6 +416,24 @@ fn receiver_application(reply: &Value) -> Option<&Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loading_can_arrive_without_a_media_session_id() {
+        let response = json!({
+            "status": [{
+                "playerState": "IDLE", "mediaSessionId": 99,
+                "extendedStatus": {
+                    "playerState": "LOADING",
+                    "media": {"contentId": "http://host/stream.m3u8"}
+                }
+            }]
+        });
+        let state = media_for_url(&response, "http://host/stream.m3u8").unwrap();
+        assert!(media_is_active(state));
+        assert_eq!(media_session_id(state), None);
+        let rejected = json!({"playerState": "IDLE", "idleReason": "ERROR"});
+        assert!(!media_is_active(&rejected));
+    }
 
     #[tokio::test]
     async fn cast_loads_hls_and_stops_its_own_media_session() {
@@ -398,7 +464,9 @@ mod tests {
                     "LOAD",
                     Some(json!({
                         "type":"MEDIA_STATUS", "requestId":0,
-                        "status":[{"mediaSessionId":17,"playerState":"BUFFERING","media":{"contentId":url}}]
+                        "status":[{"playerState":"IDLE", "mediaSessionId":99, "extendedStatus":{
+                            "playerState":"LOADING", "mediaSessionId":17, "media":{"contentId":url}
+                        }}]
                     })),
                 ),
                 ("app-1", MEDIA, "STOP", None),

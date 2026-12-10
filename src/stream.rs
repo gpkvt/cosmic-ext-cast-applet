@@ -201,7 +201,7 @@ async fn run_stream(
             if let Err(error) = cast.load(&url).await {
                 return Err(format!("{error} {}", delivery_hint(*delivered.borrow(), receiver.address.ip())));
             }
-            let monitor = cast.monitor();
+            let monitor = cast.monitor(&url);
             tokio::pin!(monitor);
             let mut segment = delivered.clone();
             let video = tokio::time::timeout(Duration::from_secs(12),
