@@ -1,5 +1,6 @@
 mod cast;
 mod discovery;
+mod plugin;
 mod stream;
 
 use cosmic::{
@@ -11,13 +12,15 @@ use cosmic::{
     prelude::*,
     widget,
 };
-use discovery::Receiver;
-use futures_util::SinkExt;
-use std::process::{Command, Stdio};
-use tokio_util::sync::CancellationToken;
+use plugin::{ReceiverInfo, Status};
+use std::{
+    process::{Command, Stdio},
+    time::Duration,
+};
 
 fn main() -> cosmic::iced::Result {
-    match std::env::args().nth(1).as_deref() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
         None => cosmic::applet::run::<CastApplet>(false),
         Some("--window") => cosmic::app::run::<CastApplet>(
             cosmic::app::Settings::default()
@@ -33,12 +36,17 @@ fn main() -> cosmic::iced::Result {
             }
             Ok(())
         }
+        Some("plugin") => run_plugin(plugin::cli(&args[1..])),
+        Some("--plugin-service") => run_plugin(plugin::serve()),
         Some("--version") => {
             println!("{}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         Some("--help") => {
             println!("Usage: cosmic-ext-cast-applet [--open | --version]");
+            println!(
+                "       cosmic-ext-cast-applet plugin discover | start RECEIVER_ID | stop [SESSION_ID] | status"
+            );
             Ok(())
         }
         Some(_) => {
@@ -46,6 +54,19 @@ fn main() -> cosmic::iced::Result {
             std::process::exit(2);
         }
     }
+}
+
+fn run_plugin(task: impl Future<Output = Result<(), String>>) -> cosmic::iced::Result {
+    let result = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())
+        .and_then(|runtime| runtime.block_on(task));
+    if let Err(error) = result {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 fn open_window() -> std::io::Result<()> {
@@ -65,9 +86,13 @@ struct CastApplet {
     window: bool,
     closing: bool,
     discovering: bool,
-    receivers: Vec<Receiver>,
-    sharing: Option<CancellationToken>,
-    status: String,
+    polling: bool,
+    action_pending: bool,
+    revision: u64,
+    receivers: Vec<ReceiverInfo>,
+    sharing: Option<Status>,
+    owned_session: Option<String>,
+    error: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -76,35 +101,57 @@ enum Message {
     Closed(Id),
     Exit,
     Refresh,
-    Discovered(Result<Vec<Receiver>, String>),
-    Share(Receiver),
-    Progress(&'static str),
+    Discovered(Result<Vec<ReceiverInfo>, String>),
+    Poll,
+    Polled(u64, Result<Status, String>),
+    Share(String),
+    Started(Result<Status, String>),
     Stop,
-    Finished(Result<(), String>),
+    Stopped(Result<Status, String>),
 }
 
 type AppTask = Task<cosmic::Action<Message>>;
 
 impl CastApplet {
     fn controls(&self) -> Element<'_, Message> {
+        let active = self.sharing.as_ref().is_some_and(Status::active);
+        let status = if self.discovering {
+            "Looking for Google Cast receivers…"
+        } else if let Some(status) = self
+            .sharing
+            .as_ref()
+            .filter(|status| !status.message.is_empty())
+        {
+            status.message.as_str()
+        } else if self.receivers.is_empty() {
+            "No Google Cast receivers listed."
+        } else {
+            "Choose a receiver, then select a screen or window."
+        };
         let mut content = widget::Column::new()
             .padding(12)
             .spacing(8)
             .width(Length::Fill)
-            .push(widget::text::body(&self.status));
-        if self.sharing.is_some() {
-            content =
-                content.push(widget::button::standard("Stop casting").on_press(Message::Stop));
+            .push(widget::text::body(status))
+            .push_maybe(self.error.as_deref().map(widget::text::caption));
+        if active {
+            let can_stop = !self.action_pending
+                && self.sharing.as_ref().is_some_and(|s| s.state != "stopping");
+            content = content.push(
+                widget::button::standard("Stop casting")
+                    .on_press_maybe(can_stop.then_some(Message::Stop)),
+            );
         } else {
+            let available = !self.discovering && !self.action_pending;
             content = content.push(
                 widget::button::standard("Find receivers")
-                    .on_press_maybe((!self.discovering).then_some(Message::Refresh)),
+                    .on_press_maybe(available.then_some(Message::Refresh)),
             );
             for receiver in &self.receivers {
                 content = content.push(
                     widget::button::standard(receiver.name.as_str())
                         .width(Length::Fill)
-                        .on_press(Message::Share(receiver.clone())),
+                        .on_press_maybe(available.then(|| Message::Share(receiver.id.clone()))),
                 );
             }
         }
@@ -112,15 +159,46 @@ impl CastApplet {
     }
 
     fn discover(&mut self) -> AppTask {
-        if self.discovering || self.sharing.is_some() {
+        if self.discovering || self.action_pending {
             return Task::none();
         }
         self.discovering = true;
         self.receivers.clear();
-        self.status = "Looking for Google Cast receivers…".into();
-        Task::perform(discovery::discover(), |result| {
+        self.error = None;
+        Task::perform(plugin::discover(), |result| {
             cosmic::Action::App(Message::Discovered(result))
         })
+    }
+
+    fn poll(&mut self) -> AppTask {
+        if self.polling || self.action_pending {
+            return Task::none();
+        }
+        self.polling = true;
+        let revision = self.revision;
+        Task::perform(plugin::status(), move |result| {
+            cosmic::Action::App(Message::Polled(revision, result))
+        })
+    }
+
+    fn stop(&mut self, session: String) -> AppTask {
+        self.action_pending = true;
+        self.revision = self.revision.wrapping_add(1);
+        self.error = None;
+        Task::perform(plugin::stop(session), |result| {
+            cosmic::Action::App(Message::Stopped(result))
+        })
+    }
+
+    fn exit(&mut self) -> AppTask {
+        self.closing = true;
+        if self.action_pending {
+            return Task::none();
+        }
+        if let Some(id) = self.owned_session.take() {
+            return self.stop(id);
+        }
+        cosmic::iced::exit()
     }
 }
 
@@ -144,11 +222,19 @@ impl cosmic::Application for CastApplet {
             popup: None,
             closing: false,
             discovering: false,
+            polling: false,
+            action_pending: false,
+            revision: 0,
             receivers: Vec::new(),
             sharing: None,
-            status: "Choose a Google Cast receiver.".into(),
+            owned_session: None,
+            error: None,
         };
-        let task = if window { app.discover() } else { Task::none() };
+        let task = if window {
+            Task::batch([app.discover(), app.poll()])
+        } else {
+            Task::none()
+        };
         (app, task)
     }
 
@@ -187,10 +273,18 @@ impl cosmic::Application for CastApplet {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        if self.window {
-            cosmic::iced::window::close_requests().map(|_| Message::Exit)
+        let status = if self.window || self.popup.is_some() {
+            cosmic::iced::time::every(Duration::from_secs(1)).map(|_| Message::Poll)
         } else {
             Subscription::none()
+        };
+        if self.window {
+            Subscription::batch([
+                status,
+                cosmic::iced::window::close_requests().map(|_| Message::Exit),
+            ])
+        } else {
+            status
         }
     }
 
@@ -215,7 +309,7 @@ impl cosmic::Application for CastApplet {
                     } else {
                         Task::none()
                     };
-                    return Task::batch([get_popup(settings), discover]);
+                    return Task::batch([get_popup(settings), discover, self.poll()]);
                 }
             }
             Message::Closed(id) => {
@@ -223,70 +317,74 @@ impl cosmic::Application for CastApplet {
                     self.popup = None;
                 }
             }
-            Message::Exit => {
-                if let Some(cancel) = &self.sharing {
-                    self.closing = true;
-                    cancel.cancel();
-                    self.status = "Stopping…".into();
-                } else {
-                    return cosmic::iced::exit();
-                }
-            }
+            Message::Exit => return self.exit(),
             Message::Refresh => return self.discover(),
             Message::Discovered(result) => {
                 self.discovering = false;
                 match result {
-                    Ok(receivers) => {
-                        self.status = if receivers.is_empty() {
-                            "No Google Cast receivers found on the local network."
-                        } else {
-                            "Choose a receiver, then select a screen or window."
-                        }
-                        .into();
-                        self.receivers = receivers;
-                    }
-                    Err(error) => self.status = format!("Cannot discover receivers: {error}"),
+                    Ok(receivers) => self.receivers = receivers,
+                    Err(error) => self.error = Some(format!("Cannot discover receivers: {error}")),
                 }
             }
-            Message::Share(receiver) if self.sharing.is_none() => {
-                let cancel = CancellationToken::new();
-                self.sharing = Some(cancel.clone());
-                self.status = format!("Choose what to share with {}…", receiver.name);
-                let events = cosmic::iced::stream::channel(4, async move |mut sender| {
-                    let result = stream::share(receiver, cancel, |event| {
-                        let status = match event {
-                            stream::Event::Preparing => "Preparing the video stream…",
-                            stream::Event::Accepted => "The receiver accepted the stream.",
-                        };
-                        let _ = sender.try_send(Message::Progress(status));
-                    })
-                    .await;
-                    let _ = sender.send(Message::Finished(result)).await;
+            Message::Poll => return self.poll(),
+            Message::Polled(revision, result) => {
+                self.polling = false;
+                if self.revision == revision && !self.action_pending {
+                    match result {
+                        Ok(status) => {
+                            if !status.active()
+                                || self.owned_session.as_deref() != Some(&status.session_id)
+                            {
+                                self.owned_session = None;
+                            }
+                            self.sharing = Some(status);
+                        }
+                        Err(error) if self.error.is_none() => self.error = Some(error),
+                        Err(_) => {}
+                    }
+                }
+            }
+            Message::Share(receiver) if !self.action_pending => {
+                self.action_pending = true;
+                self.revision = self.revision.wrapping_add(1);
+                self.error = None;
+                return Task::perform(plugin::start(receiver), |result| {
+                    cosmic::Action::App(Message::Started(result))
                 });
-                return Task::run(events, cosmic::Action::App);
             }
             Message::Share(_) => {}
-            Message::Progress(status) => {
-                if self
+            Message::Started(result) => {
+                self.action_pending = false;
+                match result {
+                    Ok(status) => {
+                        self.owned_session = Some(status.session_id.clone());
+                        self.sharing = Some(status);
+                    }
+                    Err(error) => self.error = Some(error),
+                }
+                if self.closing {
+                    return self.exit();
+                }
+            }
+            Message::Stop if !self.action_pending => {
+                if let Some(id) = self
                     .sharing
                     .as_ref()
-                    .is_some_and(|cancel| !cancel.is_cancelled())
+                    .map(|status| status.session_id.clone())
                 {
-                    self.status = status.into();
+                    return self.stop(id);
                 }
             }
-            Message::Stop => {
-                if let Some(cancel) = &self.sharing {
-                    cancel.cancel();
-                    self.status = "Stopping…".into();
-                }
-            }
-            Message::Finished(result) => {
-                self.sharing = None;
+            Message::Stop => {}
+            Message::Stopped(result) => {
+                self.action_pending = false;
                 if self.closing {
                     return cosmic::iced::exit();
                 }
-                self.status = result.err().unwrap_or_else(|| "Casting stopped.".into());
+                match result {
+                    Ok(status) => self.sharing = Some(status),
+                    Err(error) => self.error = Some(error),
+                }
             }
         }
         Task::none()

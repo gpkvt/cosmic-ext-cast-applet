@@ -5,6 +5,7 @@ const SERVICE: &str = "_googlecast._tcp.local.";
 
 #[derive(Clone, Debug)]
 pub struct Receiver {
+    pub id: String,
     pub name: String,
     pub address: SocketAddrV4,
 }
@@ -38,6 +39,7 @@ async fn collect(daemon: &ServiceDaemon) -> Result<Vec<Receiver>, String> {
                     let name = service.get_property_val_str("fn")
                         .filter(|name| !name.is_empty()).unwrap_or(service.get_fullname());
                     receivers.insert(service.get_fullname().to_owned(), Receiver {
+                        id: service.get_fullname().to_owned(),
                         name: name.to_owned(),
                         address: SocketAddrV4::new(address, service.get_port()),
                     });

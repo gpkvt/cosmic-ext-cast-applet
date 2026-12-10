@@ -17,20 +17,42 @@ sudo apt install gstreamer1.0-tools gstreamer1.0-pipewire \
     libdbus-1-dev libgbm-dev libclang-dev
 ```
 
-With Rust 1.93 or newer, run `make check`. Install with `sudo make install`, then add **COSMIC Cast** from the panel applet picker.
+With Rust 1.93 or newer, run `make check` and `make build`. Install the built applet with `sudo make install-files`, then add **COSMIC Cast** from the panel applet picker.
 
 ## Casting
 
 1. Connect the computer and receiver to the same trusted local network.
 2. Open **COSMIC Cast** and select a receiver.
 3. Choose a screen or window in the desktop picker.
-4. To end sharing, open the panel applet and select **Stop casting**. From the standalone window you can also close the window.
+4. To end sharing, open the panel applet and select **Stop casting**. Closing the standalone window stops a session started from that window.
 
 If discovery works but playback cannot start, check whether a firewall or wireless client isolation blocks the receiver from reaching the computer. The receiver pulls the live playlist and segments over HTTP from a temporary TCP listener on the computer.
 
 ## Nebula Remote integration
 
 With both applets installed, select **Cast screen or window** in the Nebula remote view. The remote launches `cosmic-ext-cast-applet --open`, which opens the native cast controls in a standalone window. Receiver selection is independent of the remote’s saved projector address and pairing. You can use the integration without adding COSMIC Cast to the panel.
+
+## Plugin API
+
+Installing COSMIC Cast also registers the D-Bus service. Other applets can call the CLI and parse its JSON output. The panel and standalone window use the same session service. Clients on the desktop session bus can read the current status and control that session.
+
+```sh
+cosmic-ext-cast-applet plugin discover
+cosmic-ext-cast-applet plugin start 'RECEIVER_ID_FROM_DISCOVERY'
+cosmic-ext-cast-applet plugin status
+cosmic-ext-cast-applet plugin stop SESSION_ID_FROM_START
+```
+
+Discovery returns an array of records with `id`, `name`, and `address`. Use the returned `id`, which is valid for two minutes after discovery. Start returns a status record as soon as the session is queued. The user must confirm the source in the desktop picker before streaming can begin. Status, Start, and Stop return a record with `session_id`, `receiver`, `state`, and `message`. States are `idle`, `selecting`, `preparing`, `accepted`, `stopping`, `stopped`, and `error`. The `accepted` state records the receiver’s response to the load command. Use the session ID returned by Start when stopping a session from an integration. Running CLI Stop with no ID stops the currently active session.
+
+For direct D-Bus calls, the session-bus name and interface are both `com.gpkvt.CosmicCastApplet.Plugin1`. The object path is `/com/gpkvt/CosmicCastApplet/Plugin1`.
+
+| Method | Input | Return signature |
+| --- | --- | --- |
+| `Discover` | None | `a(sss)`, each record holds receiver ID, name, and address |
+| `Start` | `s`, receiver ID | `(ssss)`, status record in the order listed above |
+| `Status` | None | `(ssss)` |
+| `Stop` | `s`, session ID | `(ssss)` |
 
 ## Security and privacy
 
