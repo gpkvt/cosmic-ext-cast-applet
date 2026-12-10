@@ -27,6 +27,7 @@ use tokio::{net::TcpListener, process::Command, sync::watch};
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 
 const MEDIA_PORT: u16 = 17890;
+const STARTUP_SEGMENTS: usize = 5;
 
 pub enum Event {
     Connecting,
@@ -273,7 +274,8 @@ const HLS_PIPELINE: &[&str] = &[
     "x264enc",
     "tune=zerolatency",
     "speed-preset=ultrafast",
-    "bitrate=3500",
+    "bitrate=2000",
+    "vbv-buf-capacity=300",
     "key-int-max=30",
     "!",
     "video/x-h264,profile=baseline",
@@ -285,8 +287,8 @@ const HLS_PIPELINE: &[&str] = &[
     "hlssink2",
     "name=hls",
     "target-duration=1",
-    "playlist-length=6",
-    "max-files=12",
+    "playlist-length=9",
+    "max-files=18",
     "playlist-location=live.m3u8",
     "location=segment%06d.ts",
     // The compatibility track is generated silence. No audio device is opened.
@@ -313,7 +315,7 @@ async fn wait_for_playlist(directory: &std::path::Path) -> Result<(), String> {
                     text.lines()
                         .filter(|line| line.starts_with("#EXTINF:"))
                         .count()
-                        >= 4
+                        >= STARTUP_SEGMENTS
                 })
             {
                 return;

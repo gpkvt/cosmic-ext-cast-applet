@@ -2,7 +2,7 @@
 
 Share a monitor or an application window from the COSMIC panel to a Google Cast receiver. COSMIC Cast discovers receivers over the local network, opens the desktop screen-sharing picker, and encodes the selected PipeWire stream as live 720p H.264 video.
 
-The Nebula Capsule 3 Laser is the first hardware target. This implementation uses the Google Cast Default Media Receiver. It sends video with a generated silent AAC track for compatibility. The receiver buffers the live HLS stream, so playback starts several seconds after capture and runs behind the desktop. Source availability depends on the desktop portal. Receiver playback, including on the Capsule 3 Laser, still needs hardware verification. [Google Cast streaming formats](https://developers.google.com/cast/docs/media/streaming_protocols)
+The Nebula Capsule 3 Laser is the first hardware target. This implementation uses the Google Cast Default Media Receiver. It sends video with a generated silent AAC track for compatibility. COSMIC Cast prepares five one-second segments before loading the receiver. The 720p video targets 2 Mb/s to reduce bandwidth spikes. The receiver buffers the live HLS stream, so playback runs several seconds behind the desktop. Source availability depends on the desktop portal. Receiver playback, including on the Capsule 3 Laser, still needs hardware verification. [Google Cast streaming formats](https://developers.google.com/cast/docs/media/streaming_protocols)
 
 ## Installation
 

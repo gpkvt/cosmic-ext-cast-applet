@@ -109,10 +109,7 @@ impl State {
         }
         let (state, message) = match event {
             stream::Event::Connecting => ("preparing", "Connecting to the projector…"),
-            stream::Event::Encoding => (
-                "preparing",
-                "Waiting for video from the screen-sharing source…",
-            ),
+            stream::Event::Encoding => ("preparing", "Buffering the first few seconds of video…"),
             stream::Event::Launching => {
                 ("preparing", "Opening the Cast receiver on the projector…")
             }

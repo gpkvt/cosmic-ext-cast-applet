@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reduce startup buffering with a lower video bitrate, five completed segments at launch, and a longer retained playlist.
+
 - Use one-second HLS segments to reduce startup and playback delay while retaining the silent AAC track.
 
 - Add a silent AAC compatibility track and retain a longer live playback buffer.
