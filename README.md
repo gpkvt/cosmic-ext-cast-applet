@@ -17,7 +17,9 @@ sudo apt install gstreamer1.0-tools gstreamer1.0-pipewire \
     libdbus-1-dev libgbm-dev libclang-dev
 ```
 
-With Rust 1.93 or newer, run `make check` and `make build`. Install the built applet with `sudo make install-files`, then add **COSMIC Cast** from the panel applet picker.
+With Rust 1.93 or newer, run `make install-user` to build and install for your account, then add **COSMIC Cast** from the panel applet picker. The install uses `~/.local/bin` and your XDG data directory. For a system-wide install, run `make build` followed by `sudo make install-files`.
+
+Run `make update` from the checkout to pull `origin/main` with fast-forward-only Git updates, rebuild, install for your account, and restart the Cast service and COSMIC Panel. Set `UPDATE_BRANCH` or `UPDATE_REMOTE` to use another source. If the branches have diverged or the pull fails, the target stops before installing. After installing local changes with `make install-user`, run `make restart-user` from the desktop session to reload them.
 
 ## Casting
 
@@ -32,7 +34,7 @@ If discovery works but playback cannot start, check whether a firewall or wirele
 sudo ufw allow from 192.168.1.50 to any port 17890 proto tcp
 ```
 
-Use **Copy error** to copy the receiver error and video-delivery details.
+Use **Copy status** during setup and playback or **Copy error** when a failure appears. Both are available at the top of the controls.
 
 ## Nebula Remote integration
 

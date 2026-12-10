@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add user installation, update, and restart targets. Keep the copy button visible during cast setup.
+
 - Use a fixed video port, distinguish launch failures from video fetch failures, and make error messages copyable.
 
 - Add a versioned D-Bus and JSON CLI plugin API for discovery, start, stop, and status. Share one active session across the panel and Nebula Remote window.

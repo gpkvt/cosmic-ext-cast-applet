@@ -100,7 +100,7 @@ enum Message {
     Toggle,
     Closed(Id),
     Exit,
-    CopyError,
+    CopyStatus,
     Refresh,
     Discovered(Result<Vec<ReceiverInfo>, String>),
     Poll,
@@ -123,9 +123,8 @@ impl CastApplet {
         })
     }
 
-    fn controls(&self) -> Element<'_, Message> {
-        let active = self.sharing.as_ref().is_some_and(Status::active);
-        let status = if self.discovering {
+    fn status_text(&self) -> &str {
+        if self.discovering {
             "Looking for Google Cast receivers…"
         } else if let Some(status) = self
             .sharing
@@ -137,17 +136,16 @@ impl CastApplet {
             "No Google Cast receivers listed."
         } else {
             "Choose a receiver, then select a screen or window."
-        };
+        }
+    }
+
+    fn controls(&self) -> Element<'_, Message> {
+        let active = self.sharing.as_ref().is_some_and(Status::active);
         let mut content = widget::Column::new()
-            .padding(12)
             .spacing(8)
             .width(Length::Fill)
-            .push(widget::text::body(status))
-            .push_maybe(self.error.as_deref().map(widget::text::caption))
-            .push_maybe(
-                self.error_text()
-                    .map(|_| widget::button::standard("Copy error").on_press(Message::CopyError)),
-            );
+            .push(widget::text::body(self.status_text()))
+            .push_maybe(self.error.as_deref().map(widget::text::caption));
         if active {
             let can_stop = !self.action_pending
                 && self.sharing.as_ref().is_some_and(|s| s.state != "stopping");
@@ -169,7 +167,17 @@ impl CastApplet {
                 );
             }
         }
-        widget::scrollable(content).into()
+        let copy_label = if self.error_text().is_some() {
+            "Copy error"
+        } else {
+            "Copy status"
+        };
+        widget::Column::new()
+            .padding(12)
+            .spacing(8)
+            .push(widget::button::standard(copy_label).on_press(Message::CopyStatus))
+            .push(widget::scrollable(content))
+            .into()
     }
 
     fn discover(&mut self) -> AppTask {
@@ -332,10 +340,29 @@ impl cosmic::Application for CastApplet {
                 }
             }
             Message::Exit => return self.exit(),
-            Message::CopyError => {
-                if let Some(error) = self.error_text() {
-                    return cosmic::iced::clipboard::write(error.to_owned());
+            Message::CopyStatus => {
+                let mut text = format!(
+                    "COSMIC Cast {}\n{}",
+                    env!("CARGO_PKG_VERSION"),
+                    self.status_text()
+                );
+                if let Some(status) = self
+                    .sharing
+                    .as_ref()
+                    .filter(|status| !status.receiver.is_empty())
+                {
+                    text.push_str(&format!(
+                        "\nReceiver: {}\nState: {}",
+                        status.receiver, status.state
+                    ));
                 }
+                if let Some(error) = self
+                    .error_text()
+                    .filter(|error| *error != self.status_text())
+                {
+                    text.push_str(&format!("\nError: {error}"));
+                }
+                return cosmic::iced::clipboard::write(text);
             }
             Message::Refresh => return self.discover(),
             Message::Discovered(result) => {
