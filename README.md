@@ -62,6 +62,16 @@ For direct D-Bus calls, the session-bus name and interface are both `com.gpkvt.C
 | `Status` | None | `(ssss)` |
 | `Stop` | `s`, session ID | `(ssss)` |
 
+### In-process Rust integration
+
+Native Rust applets can link the `cosmic_ext_cast_applet` library and retain a
+`CastSession` for their lifetime. Call `discover()` to list receivers and
+`start(receiver_id)` on a Tokio runtime after the user picks a receiver. The
+desktop portal prompts the user to select a screen or window. Use `status()`
+to present progress and pass its current session ID to `stop(session_id)`.
+The existing per-user capture lock also applies to embedded sessions.
+
+
 ## Security and privacy
 
 Sharing requires a receiver selection and confirmation in the desktop picker. Stream files are stored in a private temporary directory and removed when the session ends. The HTTP listener binds to the local interface used to reach the receiver and serves the playlist and segments only to the selected receiver’s address. Discovery and receiver identity are unauthenticated, and video is transmitted over HTTP, so only cast on a trusted local network.

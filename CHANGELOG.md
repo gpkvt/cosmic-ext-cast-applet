@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Expose the Google Cast backend as a Rust library for in-process discovery and screen sharing. The existing D-Bus service and CLI use the shared session controller.
+
 - Reduce startup buffering with a lower video bitrate, five completed segments at launch, and a longer retained playlist.
 
 - Use one-second HLS segments to reduce startup and playback delay while retaining the silent AAC track.

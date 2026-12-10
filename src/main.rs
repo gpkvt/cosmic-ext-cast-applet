@@ -1,7 +1,4 @@
-mod cast;
-mod discovery;
 mod plugin;
-mod stream;
 
 use cosmic::{
     iced::{
