@@ -217,7 +217,9 @@ async fn run_stream(
                 }
             }
             events(Event::Accepted);
-            monitor.await
+            monitor.await.map_err(|error| {
+                format!("{error} {}", delivery_hint(*delivered.borrow(), receiver.address.ip()))
+            })
         } => result,
     };
     let _ = encoder.kill().await;
@@ -252,7 +254,7 @@ fn encoder(
         .args(["-q", "pipewiresrc", &format!("fd={descriptor}"), &format!("path={node}"), "do-timestamp=true", "keepalive-time=150"])
         .args(HLS_PIPELINE)
         .spawn().map_err(|error| format!(
-        "Cannot start GStreamer: {error}. Install the GStreamer tools, PipeWire source, H.264 encoder, and HLS plugins."
+        "Cannot start GStreamer: {error}. Install the GStreamer tools, PipeWire source, H.264 and AAC encoders, and HLS plugins."
     ))
 }
 
@@ -272,19 +274,34 @@ const HLS_PIPELINE: &[&str] = &[
     "tune=zerolatency",
     "speed-preset=ultrafast",
     "bitrate=3500",
-    "key-int-max=30",
+    "key-int-max=60",
     "!",
     "video/x-h264,profile=baseline",
     "!",
     "h264parse",
     "config-interval=-1",
     "!",
+    "hls.video",
     "hlssink2",
-    "target-duration=1",
-    "playlist-length=4",
-    "max-files=7",
+    "name=hls",
+    "target-duration=2",
+    "playlist-length=6",
+    "max-files=12",
     "playlist-location=live.m3u8",
     "location=segment%06d.ts",
+    // The compatibility track is generated silence. No audio device is opened.
+    "audiotestsrc",
+    "is-live=true",
+    "wave=silence",
+    "!",
+    "audio/x-raw,format=S16LE,rate=48000,channels=2",
+    "!",
+    "voaacenc",
+    "bitrate=64000",
+    "!",
+    "aacparse",
+    "!",
+    "hls.audio",
 ];
 
 async fn wait_for_playlist(directory: &std::path::Path) -> Result<(), String> {
@@ -296,7 +313,7 @@ async fn wait_for_playlist(directory: &std::path::Path) -> Result<(), String> {
                     text.lines()
                         .filter(|line| line.starts_with("#EXTINF:"))
                         .count()
-                        >= 3
+                        >= 4
                 })
             {
                 return;
@@ -496,7 +513,7 @@ mod tests {
                 "-q",
                 "videotestsrc",
                 "is-live=true",
-                "num-buffers=150",
+                "num-buffers=330",
                 "!",
                 "video/x-raw,width=320,height=240,framerate=30/1",
             ])

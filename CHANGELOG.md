@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a silent AAC compatibility track and retain a longer live playback buffer.
+
 - Keep playback running through partial Cast status updates and use explicit receiver errors to end a stream.
 
 - Keep the stream available when the receiver reports that it is still loading.

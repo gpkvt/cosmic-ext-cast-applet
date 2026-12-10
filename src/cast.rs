@@ -426,7 +426,10 @@ fn load_failure(reply: &Value, state: Option<&Value>) -> String {
     if let Some(details) = details {
         message.push_str(&format!(" Receiver status: {details}."));
     }
-    if let Some(code) = reply["detailedErrorCode"].as_u64() {
+    if let Some(code) = reply["detailedErrorCode"]
+        .as_u64()
+        .or_else(|| state.and_then(|status| status["detailedErrorCode"].as_u64()))
+    {
         message.push_str(&format!(" Cast error code {code}."));
     }
     message
