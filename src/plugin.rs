@@ -108,8 +108,18 @@ impl State {
             return;
         }
         let (state, message) = match event {
-            stream::Event::Preparing => ("preparing", "Preparing the video stream…"),
-            stream::Event::Accepted => ("accepted", "The receiver accepted the stream."),
+            stream::Event::Connecting => ("preparing", "Connecting to the projector…"),
+            stream::Event::Encoding => (
+                "preparing",
+                "Waiting for video from the screen-sharing source…",
+            ),
+            stream::Event::Launching => {
+                ("preparing", "Opening the Cast receiver on the projector…")
+            }
+            stream::Event::WaitingForVideo => {
+                ("preparing", "Waiting for the projector to fetch the video…")
+            }
+            stream::Event::Accepted => ("accepted", "The receiver requested live video."),
         };
         self.status.state = state.into();
         self.status.message = message.into();
@@ -279,7 +289,7 @@ mod tests {
         assert!(state.status.active());
         state.stop(&first.session_id).unwrap();
         assert!(first_cancel.is_cancelled());
-        state.progress(stream::Event::Preparing);
+        state.progress(stream::Event::Encoding);
         assert_eq!(state.status.state, "stopping");
         assert!(state.begin(&id).is_err());
         state.finish(Ok(()));

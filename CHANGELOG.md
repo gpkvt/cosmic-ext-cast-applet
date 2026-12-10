@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use a fixed video port, distinguish launch failures from video fetch failures, and make error messages copyable.
+
 - Add a versioned D-Bus and JSON CLI plugin API for discovery, start, stop, and status. Share one active session across the panel and Nebula Remote window.
 - Discover Google Cast receivers in the applet and stream portal-selected PipeWire sources as live H.264 video.
 - Open native Cast controls when launched from Nebula Remote.

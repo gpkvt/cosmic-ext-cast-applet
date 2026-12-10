@@ -183,20 +183,25 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Cast<S> {
         }
     }
 
-    async fn response(&mut self, namespace: &str, request_id: u64) -> Result<Value, String> {
+    async fn response(
+        &mut self,
+        namespace: &str,
+        matches: impl Fn(&Value) -> bool,
+        timeout_message: &str,
+    ) -> Result<Value, String> {
         tokio::time::timeout(TIMEOUT, async {
             loop {
                 let (channel, value) = self.receive().await?;
-                if channel == namespace && value["requestId"].as_u64() == Some(request_id) {
+                if channel == namespace && matches(&value) {
                     return Ok(value);
                 }
             }
         })
         .await
-        .map_err(|_| "The receiver did not confirm the Cast request.".to_owned())?
+        .map_err(|_| timeout_message.to_owned())?
     }
 
-    pub async fn start(&mut self, url: &str) -> Result<(), String> {
+    pub async fn launch(&mut self) -> Result<(), String> {
         self.send(
             PLATFORM,
             CONNECTION,
@@ -209,11 +214,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Cast<S> {
             json!({"type":"LAUNCH","appId":APP_ID,"requestId":1}),
         )
         .await?;
-        let reply = self.response(RECEIVER, 1).await?;
-        let application = reply["status"]["applications"]
-            .as_array()
-            .and_then(|apps| apps.iter().find(|app| app["appId"] == APP_ID))
-            .ok_or("The receiver could not open the Default Media Receiver.")?;
+        let reply = self
+            .response(
+                RECEIVER,
+                |reply| {
+                    reply["requestId"].as_u64() == Some(1)
+                        || (unsolicited(reply) && receiver_application(reply).is_some())
+                },
+                "The projector did not confirm the receiver launch.",
+            )
+            .await?;
+        let application = receiver_application(&reply)
+            .ok_or("The projector could not open the Default Media Receiver.")?;
         let transport = application["transportId"]
             .as_str()
             .ok_or("Missing receiver transport ID.")?
@@ -228,19 +240,53 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Cast<S> {
             .as_str()
             .ok_or("Missing receiver session ID.")?
             .to_owned();
-        self.application = Some((transport.clone(), session.clone()));
+        self.application = Some((transport, session));
+        Ok(())
+    }
+
+    pub async fn load(&mut self, url: &str) -> Result<(), String> {
+        let (transport, session) = self
+            .application
+            .clone()
+            .ok_or("The Cast receiver has not been launched.")?;
         self.send(&transport, MEDIA, json!({
             "type":"LOAD", "requestId":2, "autoplay":true, "sessionId":session,
             "media":{"contentId":url, "contentUrl":url, "contentType":"application/x-mpegurl", "streamType":"LIVE"}
         })).await?;
-        let reply = self.response(MEDIA, 2).await?;
-        let state = reply["status"].get(0);
+        let reply = self
+            .response(
+                MEDIA,
+                |reply| {
+                    reply["requestId"].as_u64() == Some(2)
+                        || (unsolicited(reply)
+                            && reply["type"] == "MEDIA_STATUS"
+                            && media_for_url(reply, url).is_some())
+                },
+                "The projector did not confirm loading the live video.",
+            )
+            .await?;
+        let state = media_for_url(&reply, url).or_else(|| {
+            (reply["requestId"].as_u64() == Some(2))
+                .then(|| reply["status"].get(0))
+                .flatten()
+        });
         self.media_id = state.and_then(|state| state["mediaSessionId"].as_u64());
         if reply["type"] != "MEDIA_STATUS"
             || self.media_id.is_none()
             || state.is_some_and(|state| state["playerState"] == "IDLE")
         {
-            return Err("The receiver rejected the live video stream.".into());
+            let reason = state
+                .and_then(|status| status["idleReason"].as_str())
+                .filter(|reason| {
+                    matches!(*reason, "ERROR" | "CANCELLED" | "INTERRUPTED" | "FINISHED")
+                });
+            let code = reply["detailedErrorCode"].as_u64();
+            let message = "The receiver rejected the live video stream.";
+            return Err(match (reason, code) {
+                (_, Some(code)) => format!("{message} Cast error code {code}."),
+                (Some(reason), _) => format!("{message} Receiver status: {reason}."),
+                _ => message.into(),
+            });
         }
         Ok(())
     }
@@ -298,6 +344,27 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Cast<S> {
     }
 }
 
+fn media_for_url<'a>(reply: &'a Value, url: &str) -> Option<&'a Value> {
+    reply["status"]
+        .as_array()?
+        .iter()
+        .find(|item| item["media"]["contentId"] == url || item["media"]["contentUrl"] == url)
+}
+
+fn unsolicited(reply: &Value) -> bool {
+    matches!(reply["requestId"].as_u64(), None | Some(0))
+}
+
+fn receiver_application(reply: &Value) -> Option<&Value> {
+    if reply["type"] != "RECEIVER_STATUS" {
+        return None;
+    }
+    reply["status"]["applications"]
+        .as_array()?
+        .iter()
+        .find(|app| app["appId"] == APP_ID)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,7 +387,7 @@ mod tests {
                     RECEIVER,
                     "LAUNCH",
                     Some(json!({
-                        "type":"RECEIVER_STATUS", "requestId":1,
+                        "type":"RECEIVER_STATUS", "requestId":0,
                         "status":{"applications":[{"appId":APP_ID,"transportId":"app-1","sessionId":"session-1"}]}
                     })),
                 ),
@@ -330,8 +397,8 @@ mod tests {
                     MEDIA,
                     "LOAD",
                     Some(json!({
-                        "type":"MEDIA_STATUS", "requestId":2,
-                        "status":[{"mediaSessionId":17,"playerState":"BUFFERING"}]
+                        "type":"MEDIA_STATUS", "requestId":0,
+                        "status":[{"mediaSessionId":17,"playerState":"BUFFERING","media":{"contentId":url}}]
                     })),
                 ),
                 ("app-1", MEDIA, "STOP", None),
@@ -370,7 +437,8 @@ mod tests {
         };
         tokio::time::timeout(Duration::from_secs(2), async {
             tokio::join!(peer, async {
-                cast.start(url).await.unwrap();
+                cast.launch().await.unwrap();
+                cast.load(url).await.unwrap();
                 cast.stop().await;
             });
         })

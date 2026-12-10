@@ -26,7 +26,13 @@ With Rust 1.93 or newer, run `make check` and `make build`. Install the built ap
 3. Choose a screen or window in the desktop picker.
 4. To end sharing, open the panel applet and select **Stop casting**. Closing the standalone window stops a session started from that window.
 
-If discovery works but playback cannot start, check whether a firewall or wireless client isolation blocks the receiver from reaching the computer. The receiver pulls the live playlist and segments over HTTP from a temporary TCP listener on the computer.
+If discovery works but playback cannot start, check whether a firewall or wireless client isolation blocks the receiver from reaching the computer. The receiver pulls the live playlist and segments over HTTP on TCP port `17890`. If UFW blocks the connection, allow that port from the receiver’s IP address. For example, replace `192.168.1.50` with the IP shown in the Cast error message:
+
+```sh
+sudo ufw allow from 192.168.1.50 to any port 17890 proto tcp
+```
+
+Use **Copy error** to copy the receiver error and video-delivery details.
 
 ## Nebula Remote integration
 

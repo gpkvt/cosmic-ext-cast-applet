@@ -7,7 +7,7 @@ use ashpd::desktop::{PersistMode, Session};
 use axum::{
     Router,
     extract::{ConnectInfo, Path, State},
-    http::{StatusCode, header},
+    http::{Method, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -23,11 +23,16 @@ use std::{
     process::Stdio,
     time::Duration,
 };
-use tokio::{net::TcpListener, process::Command};
+use tokio::{net::TcpListener, process::Command, sync::watch};
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 
+const MEDIA_PORT: u16 = 17890;
+
 pub enum Event {
-    Preparing,
+    Connecting,
+    Encoding,
+    Launching,
+    WaitingForVideo,
     Accepted,
 }
 
@@ -138,7 +143,7 @@ async fn run_stream(
     cancel: CancellationToken,
     mut events: impl FnMut(Event) + Send,
 ) -> Result<(), String> {
-    events(Event::Preparing);
+    events(Event::Connecting);
     let Some((mut cast, local_ip)) = cancel
         .run_until_cancelled(Cast::connect(receiver.address))
         .await
@@ -158,19 +163,21 @@ async fn run_stream(
         .and_then(|name| name.to_str())
         .ok_or("Cannot create a stream URL.")?
         .to_owned();
-    let listener = TcpListener::bind(SocketAddr::new(local_ip, 0))
+    let listener = TcpListener::bind(SocketAddr::new(local_ip, MEDIA_PORT))
         .await
-        .map_err(|error| format!("Cannot serve the Cast stream: {error}"))?;
+        .map_err(|error| format!("Cannot serve Cast video on TCP port {MEDIA_PORT}: {error}"))?;
     let url = format!(
         "http://{}/{token}/live.m3u8",
         listener.local_addr().map_err(|error| error.to_string())?
     );
+    let (delivery, delivered) = watch::channel(Delivery::None);
     let server = Router::new()
-        .route("/{token}/{file}", get(media))
+        .route("/{token}/{file}", get(media).options(media))
         .with_state(Media {
             receiver: IpAddr::V4(*receiver.address.ip()),
             token,
             directory: directory.path().to_owned(),
+            delivery,
         });
     let mut server = AbortOnDropHandle::new(tokio::spawn(async move {
         axum::serve(
@@ -179,6 +186,7 @@ async fn run_stream(
         )
         .await
     }));
+    events(Event::Encoding);
     let mut encoder = encoder(fd, node, directory.path())?;
     let result = tokio::select! {
         _ = cancel.cancelled() => Ok(()),
@@ -187,9 +195,29 @@ async fn run_stream(
             result.map(|status| status.to_string()).unwrap_or_else(|error| error.to_string()))),
         result = async {
             wait_for_playlist(directory.path()).await?;
-            cast.start(&url).await?;
+            events(Event::Launching);
+            cast.launch().await?;
+            events(Event::WaitingForVideo);
+            if let Err(error) = cast.load(&url).await {
+                return Err(format!("{error} {}", delivery_hint(*delivered.borrow(), receiver.address.ip())));
+            }
+            let monitor = cast.monitor();
+            tokio::pin!(monitor);
+            let mut segment = delivered.clone();
+            let video = tokio::time::timeout(Duration::from_secs(12),
+                segment.wait_for(|progress| *progress == Delivery::Segment));
+            tokio::select! {
+                result = &mut monitor => {
+                    return result.map_err(|error| format!("{error} {}", delivery_hint(*delivered.borrow(), receiver.address.ip())));
+                }
+                ready = video => {
+                    if !matches!(ready, Ok(Ok(_))) {
+                        return Err(delivery_hint(*delivered.borrow(), receiver.address.ip()));
+                    }
+                }
+            }
             events(Event::Accepted);
-            cast.monitor().await
+            monitor.await
         } => result,
     };
     let _ = encoder.kill().await;
@@ -221,7 +249,7 @@ fn encoder(
         });
     }
     command
-        .args(["-q", "pipewiresrc", &format!("fd={descriptor}"), &format!("path={node}"), "do-timestamp=true"])
+        .args(["-q", "pipewiresrc", &format!("fd={descriptor}"), &format!("path={node}"), "do-timestamp=true", "keepalive-time=150"])
         .args(HLS_PIPELINE)
         .spawn().map_err(|error| format!(
         "Cannot start GStreamer: {error}. Install the GStreamer tools, PipeWire source, H.264 encoder, and HLS plugins."
@@ -282,17 +310,40 @@ async fn wait_for_playlist(directory: &std::path::Path) -> Result<(), String> {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Delivery {
+    None,
+    Playlist,
+    Segment,
+}
+
+fn delivery_hint(delivery: Delivery, receiver: &std::net::Ipv4Addr) -> String {
+    match delivery {
+        Delivery::None => format!(
+            "No video request arrived from {receiver}. Check inbound TCP port {MEDIA_PORT} and Wi-Fi client isolation."
+        ),
+        Delivery::Playlist => {
+            "The projector fetched the playlist but did not request a video segment.".into()
+        }
+        Delivery::Segment => {
+            "The projector requested video, but playback has not been confirmed.".into()
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Media {
     receiver: IpAddr,
     token: String,
     directory: PathBuf,
+    delivery: watch::Sender<Delivery>,
 }
 
 async fn media(
     State(state): State<Media>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path((token, file)): Path<(String, String)>,
+    method: Method,
 ) -> Response {
     if peer.ip() != state.receiver || token != state.token {
         return StatusCode::NOT_FOUND.into_response();
@@ -310,16 +361,48 @@ async fn media(
         }
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
-    match tokio::fs::read(state.directory.join(file)).await {
-        Ok(content) => (
+    if method == Method::OPTIONS {
+        return (
+            StatusCode::NO_CONTENT,
             [
-                (header::CONTENT_TYPE, content_type),
                 (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
-                (header::CACHE_CONTROL, "no-store"),
+                (header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS"),
+                (header::ACCESS_CONTROL_ALLOW_HEADERS, "Range, Content-Type"),
+                (
+                    header::HeaderName::from_static("access-control-allow-private-network"),
+                    "true",
+                ),
             ],
-            content,
         )
-            .into_response(),
+            .into_response();
+    }
+    match tokio::fs::read(state.directory.join(file)).await {
+        Ok(content) => {
+            if method == Method::GET {
+                let progress = if content_type == "video/mp2t" {
+                    Delivery::Segment
+                } else {
+                    Delivery::Playlist
+                };
+                state.delivery.send_if_modified(|previous| {
+                    if progress > *previous {
+                        *previous = progress;
+                        true
+                    } else {
+                        false
+                    }
+                });
+            }
+            (
+                [
+                    (header::CONTENT_TYPE, content_type),
+                    (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+                    (header::CACHE_CONTROL, "no-store"),
+                ],
+                content,
+            )
+                .into_response()
+        }
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -336,20 +419,36 @@ mod tests {
             .await
             .unwrap();
         let receiver = Ipv4Addr::new(192, 168, 1, 21);
+        let (delivery, progress) = watch::channel(Delivery::None);
         let state = Media {
             receiver: receiver.into(),
             token: "session".into(),
             directory: directory.path().into(),
+            delivery,
         };
         let request = |ip, token: &str, file: &str| {
             media(
                 State(state.clone()),
                 ConnectInfo(SocketAddr::new(IpAddr::V4(ip), 1234)),
                 Path((token.to_owned(), file.to_owned())),
+                Method::GET,
             )
         };
         let playlist = request(receiver, "session", "live.m3u8").await;
         assert_eq!(playlist.status(), StatusCode::OK);
+        assert!(*progress.borrow() == Delivery::Playlist);
+        let preflight = media(
+            State(state.clone()),
+            ConnectInfo(SocketAddr::new(IpAddr::V4(receiver), 1234)),
+            Path(("session".into(), "live.m3u8".into())),
+            Method::OPTIONS,
+        )
+        .await;
+        assert_eq!(preflight.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            preflight.headers()["access-control-allow-private-network"],
+            "true"
+        );
         assert_eq!(
             playlist.headers()[header::CONTENT_TYPE],
             "application/x-mpegurl"
@@ -368,6 +467,23 @@ mod tests {
             request(receiver, "session", "../live.m3u8").await.status(),
             StatusCode::NOT_FOUND
         );
+        assert_eq!(
+            request(receiver, "session", "segment000001.ts")
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        assert!(*progress.borrow() == Delivery::Playlist);
+        tokio::fs::write(directory.path().join("segment000001.ts"), [0x47])
+            .await
+            .unwrap();
+        assert_eq!(
+            request(receiver, "session", "segment000001.ts")
+                .await
+                .status(),
+            StatusCode::OK
+        );
+        assert!(*progress.borrow() == Delivery::Segment);
     }
 
     #[tokio::test]

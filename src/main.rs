@@ -100,6 +100,7 @@ enum Message {
     Toggle,
     Closed(Id),
     Exit,
+    CopyError,
     Refresh,
     Discovered(Result<Vec<ReceiverInfo>, String>),
     Poll,
@@ -113,6 +114,15 @@ enum Message {
 type AppTask = Task<cosmic::Action<Message>>;
 
 impl CastApplet {
+    fn error_text(&self) -> Option<&str> {
+        self.error.as_deref().or_else(|| {
+            self.sharing
+                .as_ref()
+                .filter(|status| status.state == "error")
+                .map(|status| status.message.as_str())
+        })
+    }
+
     fn controls(&self) -> Element<'_, Message> {
         let active = self.sharing.as_ref().is_some_and(Status::active);
         let status = if self.discovering {
@@ -133,7 +143,11 @@ impl CastApplet {
             .spacing(8)
             .width(Length::Fill)
             .push(widget::text::body(status))
-            .push_maybe(self.error.as_deref().map(widget::text::caption));
+            .push_maybe(self.error.as_deref().map(widget::text::caption))
+            .push_maybe(
+                self.error_text()
+                    .map(|_| widget::button::standard("Copy error").on_press(Message::CopyError)),
+            );
         if active {
             let can_stop = !self.action_pending
                 && self.sharing.as_ref().is_some_and(|s| s.state != "stopping");
@@ -318,6 +332,11 @@ impl cosmic::Application for CastApplet {
                 }
             }
             Message::Exit => return self.exit(),
+            Message::CopyError => {
+                if let Some(error) = self.error_text() {
+                    return cosmic::iced::clipboard::write(error.to_owned());
+                }
+            }
             Message::Refresh => return self.discover(),
             Message::Discovered(result) => {
                 self.discovering = false;
