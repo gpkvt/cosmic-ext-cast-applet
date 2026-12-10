@@ -264,9 +264,13 @@ impl cosmic::Application for CastApplet {
         if self.window {
             self.controls()
         } else {
+            let mut icon = widget::icon::from_svg_bytes(
+                include_bytes!("../data/com.gpkvt.CosmicCastApplet-symbolic.svg").as_slice(),
+            );
+            icon.symbolic = true;
             self.core
                 .applet
-                .icon_button("screen-shared-symbolic")
+                .icon_button_from_handle(icon)
                 .on_press(Message::Toggle)
                 .into()
         }

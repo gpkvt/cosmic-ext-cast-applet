@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Bundle the Cast icon and use the installed binary path in the panel launcher.
+- Restart the running Cast applet and service after an update.
+
 - Add user installation, update, and restart targets. Keep the copy button visible during cast setup.
 
 - Use a fixed video port, distinguish launch failures from video fetch failures, and make error messages copyable.

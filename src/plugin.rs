@@ -152,7 +152,7 @@ impl State {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Plugin(Arc<Mutex<State>>);
 
 #[zbus::interface(name = "com.gpkvt.CosmicCastApplet.Plugin1")]
@@ -238,17 +238,36 @@ pub async fn status() -> Result<Status, String> {
 }
 
 pub async fn serve() -> Result<(), String> {
+    let plugin = Plugin::default();
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .map_err(|error| error.to_string())?;
     let bus = zbus::connection::Builder::session()
-        .serve_at("/com/gpkvt/CosmicCastApplet/Plugin1", Plugin::default())
+        .serve_at("/com/gpkvt/CosmicCastApplet/Plugin1", plugin.clone())
         .name("com.gpkvt.CosmicCastApplet.Plugin1")
         .build()
         .await
         .map_err(|error| error.to_string())?;
     let mut messages = zbus::MessageStream::from(bus);
-    while let Some(message) = messages.next().await {
-        message.map_err(|error| error.to_string())?;
+    let result = tokio::select! {
+        _ = terminate.recv() => Ok(()),
+        result = async {
+            while let Some(message) = messages.next().await {
+                message.map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        } => result,
+    };
+    drop(messages);
+    if let Some(cancel) = plugin.0.lock().unwrap().session.as_ref() {
+        cancel.cancel();
     }
-    Ok(())
+    let _ = tokio::time::timeout(Duration::from_secs(8), async {
+        while plugin.0.lock().unwrap().session.is_some() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    result
 }
 
 pub async fn cli(args: &[String]) -> Result<(), String> {

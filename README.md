@@ -12,14 +12,14 @@ On Pop!_OS or Ubuntu, install the runtime and build dependencies:
 sudo apt install gstreamer1.0-tools gstreamer1.0-pipewire \
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
     gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
-    build-essential cmake pkgconf libexpat1-dev libfontconfig-dev \
+    build-essential cmake pkgconf python3 libexpat1-dev libfontconfig-dev \
     libfreetype-dev libxkbcommon-dev libwayland-dev libudev-dev \
     libdbus-1-dev libgbm-dev libclang-dev
 ```
 
-With Rust 1.93 or newer, run `make install-user` to build and install for your account, then add **COSMIC Cast** from the panel applet picker. The install uses `~/.local/bin` and your XDG data directory. For a system-wide install, run `make build` followed by `sudo make install-files`.
+With Rust 1.93 or newer and Python 3 installed, run `make install-user` to build and install for your account, then add **COSMIC Cast** from the panel applet picker. The install uses `~/.local/bin` and your XDG data directory for the launcher, icon, and service registration. For a system-wide install, run `make build` followed by `sudo make install-files`.
 
-Run `make update` from the checkout to pull `origin/main` with fast-forward-only Git updates, rebuild, install for your account, and restart the Cast service and COSMIC Panel. Set `UPDATE_BRANCH` or `UPDATE_REMOTE` to use another source. If the branches have diverged or the pull fails, the target stops before installing. After installing local changes with `make install-user`, run `make restart-user` from the desktop session to reload them.
+Run `make update` from the checkout to pull `origin/main` with fast-forward-only Git updates, rebuild, install for your account, and restart the running Cast applet and Cast service. COSMIC Panel relaunches the applet it supervises. Set `UPDATE_BRANCH` or `UPDATE_REMOTE` to use another source. If the branches have diverged or the pull fails, the target stops before installing. After installing local changes with `make install-user`, run `make restart-user` from the desktop session to reload them.
 
 ## Casting
 

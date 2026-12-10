@@ -15,7 +15,7 @@
 ## Build and verification
 
 - Run `make check` for formatting, tests, and a locked Cargo check. Run `cargo test --locked test_pattern_produces_playable_hls_files -- --ignored` when changing the encoder or stream packaging. This test uses a generated pattern and requires the GStreamer runtime plugins.
-- Run `make build` for the release binary. `make install-user` installs the binary, desktop entry, and D-Bus service. `make restart-user` reloads the desktop processes. `make update` pulls with fast-forward only before building and installing.
+- Run `make build` for the release binary. `make install-user` installs the binary, desktop entry, and D-Bus service. `make restart-user` reloads the installed Cast applet and service. `make update` pulls with fast-forward only before building and installing.
 - Check staged installs with `make install-files DESTDIR=/path/to/stage`. Validate the desktop entry with `desktop-file-validate data/com.gpkvt.CosmicCastApplet.desktop`.
 
 ## Casting diagnostics

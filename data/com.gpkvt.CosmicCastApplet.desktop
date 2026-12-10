@@ -2,7 +2,7 @@
 Name=COSMIC Cast
 Comment=Cast a screen or window to a wireless display
 Type=Application
-Icon=screen-shared-symbolic
+Icon=com.gpkvt.CosmicCastApplet-symbolic
 Exec=cosmic-ext-cast-applet
 Terminal=false
 Categories=Utility;
