@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use one-second HLS segments to reduce startup and playback delay while retaining the silent AAC track.
+
 - Add a silent AAC compatibility track and retain a longer live playback buffer.
 
 - Keep playback running through partial Cast status updates and use explicit receiver errors to end a stream.

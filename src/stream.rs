@@ -274,7 +274,7 @@ const HLS_PIPELINE: &[&str] = &[
     "tune=zerolatency",
     "speed-preset=ultrafast",
     "bitrate=3500",
-    "key-int-max=60",
+    "key-int-max=30",
     "!",
     "video/x-h264,profile=baseline",
     "!",
@@ -284,7 +284,7 @@ const HLS_PIPELINE: &[&str] = &[
     "hls.video",
     "hlssink2",
     "name=hls",
-    "target-duration=2",
+    "target-duration=1",
     "playlist-length=6",
     "max-files=12",
     "playlist-location=live.m3u8",
@@ -513,9 +513,10 @@ mod tests {
                 "-q",
                 "videotestsrc",
                 "is-live=true",
-                "num-buffers=330",
+                "pattern=black",
+                "num-buffers=50",
                 "!",
-                "video/x-raw,width=320,height=240,framerate=30/1",
+                "video/x-raw,width=320,height=240,framerate=5/1",
             ])
             .args(HLS_PIPELINE)
             .kill_on_drop(true)
