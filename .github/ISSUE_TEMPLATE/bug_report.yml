@@ -1,0 +1,40 @@
+name: Bug report
+description: Report a reproducible problem with the COSMIC Cast applet.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Describe the problem and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include whether you selected a screen or window, and redact any private content.
+    validations:
+      required: true
+  - type: input
+    id: applet
+    attributes:
+      label: Applet version or Git commit
+    validations:
+      required: true
+  - type: input
+    id: desktop
+    attributes:
+      label: Linux distribution and COSMIC version
+    validations:
+      required: true
+  - type: input
+    id: receiver
+    attributes:
+      label: Receiver model and firmware
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted diagnostics
+      description: Remove private screen content, device names, network identifiers, and credentials.
