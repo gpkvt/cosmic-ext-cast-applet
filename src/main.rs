@@ -244,7 +244,7 @@ impl cosmic::Application for CastApplet {
         } else {
             self.core
                 .applet
-                .icon_button("video-display-symbolic")
+                .icon_button("screen-shared-symbolic")
                 .on_press(Message::Toggle)
                 .into()
         }
