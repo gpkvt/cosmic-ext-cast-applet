@@ -28,5 +28,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+      - name: Install GStreamer for the video fixture
+        run: |
+          sudo apt-get install -y gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly
       - name: Check
         run: make check
+      - name: Verify live HLS encoding
+        run: cargo test --locked test_pattern_produces_playable_hls_files -- --ignored
