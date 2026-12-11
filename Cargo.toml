@@ -9,3 +9,23 @@ repository = "https://github.com/gpkvt/cosmic-ext-cast-applet"
 
 [dependencies]
 libcosmic = { git = "https://github.com/pop-os/libcosmic.git", rev = "93eb5d71aa748795465b2ec2e8f3f2f845c967ae", default-features = false, features = ["applet", "applet-token", "dbus-config", "tokio", "wayland", "winit"] }
+ashpd = { version = "0.14.3", default-features = false, features = ["screencast", "tokio"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+futures-util = { version = "0.3", features = ["sink"] }
+libc = "0.2"
+mdns-sd = "0.22.1"
+prost = "0.13.5"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["fs", "macros", "net", "process", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-util = { version = "0.7", features = ["codec", "rt"] }
+
+uuid = { version = "1", features = ["v4"] }
+zbus = { version = "6.6", default-features = false, features = ["proxy", "service", "tokio"] }
+
+[dev-dependencies]
+zbus = { version = "6.6", default-features = false, features = ["p2p"] }
+tokio = { version = "1", features = ["io-util"] }

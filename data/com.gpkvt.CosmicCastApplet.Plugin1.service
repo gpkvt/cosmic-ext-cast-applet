@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=com.gpkvt.CosmicCastApplet.Plugin1
+Exec="@BINDIR@/cosmic-ext-cast-applet" --plugin-service
