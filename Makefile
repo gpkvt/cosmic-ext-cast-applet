@@ -6,11 +6,13 @@ DATADIR ?= $(if $(filter /usr/local,$(PREFIX)),/usr/share,$(PREFIX)/share)
 DESTDIR ?=
 USER_PREFIX ?= $(HOME)/.local
 USER_DATADIR ?= $(if $(XDG_DATA_HOME),$(XDG_DATA_HOME),$(USER_PREFIX)/share)
+# Set to 0 to install the checkout as it is, without pulling.
+UPDATE ?= 1
 UPDATE_REMOTE ?= origin
 UPDATE_BRANCH ?= main
 PYTHON ?= python3
 
-.PHONY: build check install install-files install-user update restart-user uninstall
+.PHONY: build check install install-files install-user pull update restart-user uninstall
 build:
 	cargo build --release --locked
 
@@ -20,8 +22,18 @@ check:
 	cargo test --locked
 	cargo check --locked
 
-install: build
+# Pull, build, install for the current user and restart the running applet.
+# With DESTDIR, only stage the files.
+install:
+ifeq ($(strip $(DESTDIR)),)
+	@if [ -t 1 ]; then clear || true; fi
+	@if [ "$(UPDATE)" = 1 ]; then $(MAKE) pull; fi
+	$(MAKE) install-user
+	$(MAKE) restart-user
+else
+	$(MAKE) build
 	$(MAKE) install-files
+endif
 
 install-files:
 	install -Dm0755 target/release/$(APP_NAME) "$(DESTDIR)$(BINDIR)/$(APP_NAME)"
@@ -34,10 +46,10 @@ install-files:
 install-user: build
 	$(MAKE) install-files PREFIX="$(USER_PREFIX)" BINDIR="$(USER_PREFIX)/bin" DATADIR="$(USER_DATADIR)"
 
-update:
+pull:
 	git pull --ff-only "$(UPDATE_REMOTE)" "$(UPDATE_BRANCH)"
-	$(MAKE) install-user
-	$(MAKE) restart-user
+
+update: install
 
 restart-user:
 ifeq ($(strip $(DESTDIR)),)
