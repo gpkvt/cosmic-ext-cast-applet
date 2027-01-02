@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `make install` now clears the terminal, pulls, builds, installs for your account and restarts the running applet, like `make update`. Use `UPDATE=0` to skip the pull. For a system-wide install, use `make build` and `sudo make install-files`.
+
 - Start live playback after four one-second segments and keep six seconds in the playlist to reduce delay.
 
 - Expose the Google Cast backend as a Rust library for in-process discovery and screen sharing. The existing D-Bus service and CLI use the shared session controller.
